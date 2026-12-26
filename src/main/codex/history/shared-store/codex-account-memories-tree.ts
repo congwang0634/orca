@@ -1,5 +1,5 @@
 import { constants } from 'node:fs'
-import { copyFile, link, mkdir, readlink, realpath, rmdir, stat, unlink } from 'node:fs/promises'
+import { chmod, copyFile, link, readlink, realpath, rmdir, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { isDefinitiveAbsence } from '../../../../shared/errors/definitive-filesystem-absence'
 import { normalizeRuntimePathForComparison } from '../../../../shared/file-access/cross-platform-path'
@@ -9,6 +9,7 @@ import {
 } from '../../../../shared/file-write/windows-retry-file-operations'
 import { isLinkedDirectory, lstatIfPresent } from '../../../filesystem/merged-directory-link'
 import { readEntries } from './codex-account-history-folder-listing'
+import { ensureDirectory } from '../../../filesystem/ensure-directory'
 
 function stripWindowsExtendedPrefix(raw: string): string {
   if (raw.startsWith('\\\\?\\UNC\\')) {
@@ -87,8 +88,15 @@ export async function classifyStoreMemoriesLink(
   return (await namesStoreFolder(link, storeHome, name)) ? 'dangling' : false
 }
 
+// Bun's copyFile ignores a failed permission change, which Node reports.
+async function copyPermissions(source: string, destination: string): Promise<void> {
+  if (process.platform !== 'win32') {
+    await chmod(destination, (await stat(source)).mode & 0o7777)
+  }
+}
+
 export async function copyDirectoryTree(from: string, to: string): Promise<void> {
-  await mkdir(to, { recursive: true })
+  await ensureDirectory(to)
   for (const entry of await readEntries(from)) {
     const source = join(from, entry.name)
     const destination = join(to, entry.name)
@@ -96,6 +104,7 @@ export async function copyDirectoryTree(from: string, to: string): Promise<void>
       await copyDirectoryTree(source, destination)
     } else if (entry.isFile()) {
       await copyFileWithWindowsRetryAsync(source, destination)
+      await copyPermissions(source, destination)
     }
   }
 }
@@ -105,7 +114,7 @@ export async function mergeMissingTree(
   to: string,
   removeMoved = false
 ): Promise<void> {
-  await mkdir(to, { recursive: true })
+  await ensureDirectory(to)
   for (const entry of await readEntries(from)) {
     const source = join(from, entry.name)
     const destination = join(to, entry.name)
@@ -136,6 +145,7 @@ export async function mergeMissingTree(
         }
         try {
           await copyFile(source, destination, constants.COPYFILE_EXCL)
+          await copyPermissions(source, destination)
         } catch (copyError) {
           if (isErrorCode(copyError, 'EEXIST')) {
             continue
