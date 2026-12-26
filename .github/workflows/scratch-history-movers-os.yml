@@ -1,0 +1,50 @@
+name: Scratch history movers OS check
+on:
+  push:
+    branches: [nwparker/scratch-history-movers-os]
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_TELEMETRY_DISABLED: '1'
+      DO_NOT_TRACK: '1'
+      TESTS: >-
+        src/main/codex/history src/main/claude-accounts src/main/filesystem src/main/antigravity/profiles
+        src/main/connector-cloud src/main/orcad/credentials src/main/ipc/repos src/main/runtime/repositories
+        src/main/runtime/agent-session/records src/main/codex-accounts/managed-homes src/main/wsl/guest-program
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: node
+      - name: Same made-up homes on main and the PR
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/mv"
+          ONE="$RUNNER_TEMP/mv/r"; TWO=''
+          if [ "$RUNNER_OS" = Windows ]; then ONE='C:\mv\r'; TWO='D:\mv\r'; mkdir -p /c/mv /d/mv; fi
+          node scratch-movers/trees.mjs "$ONE" "$TWO"
+      - name: Owning tests on the PR and on main
+        if: always()
+        run: |
+          run() { node node_modules/vitest/vitest.mjs run --config config/vitest.config.ts $TESTS --reporter=json --outputFile="$1" > "$1.log" 2>&1 || true; tail -n 5 "$1.log"; }
+          run "$RUNNER_TEMP/pr.json"
+          git diff --name-only --diff-filter=A 81e17e81b7a716f826433f62fb7b96b1b2f3b7a9 a78777d619cab313e5e9a7727580a10fbd6536cc | xargs rm -f
+          git diff --name-only --diff-filter=MD 81e17e81b7a716f826433f62fb7b96b1b2f3b7a9 a78777d619cab313e5e9a7727580a10fbd6536cc | xargs git checkout -q 81e17e81b7a716f826433f62fb7b96b1b2f3b7a9 --
+          git diff --stat 81e17e81b7a716f826433f62fb7b96b1b2f3b7a9 -- src config | cat
+          run "$RUNNER_TEMP/main.json"
+          node scratch-movers/compare.mjs "$RUNNER_TEMP/main.json" "$RUNNER_TEMP/pr.json"
